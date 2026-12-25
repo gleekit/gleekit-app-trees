@@ -60,14 +60,15 @@ export class DetailFormModel {
     }
   }
   validate(): string | undefined {
-    if (this.fields.name.trim().length === 0) {
+    this.fields.name = this.fields.name.trim();
+    if (this.fields.name.length === 0) {
       return "Name may not be blank";
     } else {
       if (this.target) {
         if (
           this.target.isFolder &&
           !this.fields.isFolder &&
-          this.target.children.length > 0
+          this.target.hasChildren
         ) {
           return "Folder must be empty if converting to file";
         }

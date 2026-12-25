@@ -1,4 +1,4 @@
-import { File } from "../../lib/filedb";
+import { ConflictError, File } from "../lib/filedb";
 import {
   ActionButtonsModel,
   EntryModel,
@@ -89,10 +89,25 @@ export class Hub {
   }
   _completeAction() {
     // TODO: show progress spinner? block UI? Extra mode?
-    this.db.put(this.data).then(() => {
-      this.mode = Mode.Normal;
-      this.clearSelected();
-    });
+    this.db
+      .put(this.data)
+      .then(() => {
+        this.mode = Mode.Normal;
+        this.clearSelected();
+      })
+      .catch((error) => {
+        if (error instanceof ConflictError) {
+          alert(
+            "This list was changed somewhere else, so your last change was not saved. Reloading."
+          );
+          window.location.reload();
+          return;
+        }
+        // The change stays in memory, and the next successful save will include it.
+        alert(`Your change could not be saved: ${error.message}`);
+        this.mode = Mode.Normal;
+        this.update();
+      });
   }
   _getAddTarget() {
     const target = this.selectedEntry;
@@ -131,7 +146,7 @@ export class Hub {
 
     target._expanded = true;
     if (process.env.NODE_ENV === "development") {
-      console.log("Data before move:", JSON.stringify(this.data, null, 2));
+      console.log("Data after move:", JSON.stringify(this.data, null, 2));
       console.log(
         "Moved",
         this.selectedEntries.map((e) => e.entry.name).join(", "),
@@ -151,7 +166,8 @@ export class Hub {
     this._completeAction();
   }
   _deleteEntry(entry: EntryModel) {
-    entry.children.forEach((child) => {
+    // Copy _children (not the filtered children) as the recursion removes from it.
+    [...entry._children].forEach((child) => {
       this._deleteEntry(child);
     });
     removeItem(entry.entry, entry.parent.entry.sub);

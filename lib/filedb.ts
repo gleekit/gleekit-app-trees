@@ -72,6 +72,17 @@ class FileSet<Key, Shape> {
   }
 }
 
+const REV_HEADER = "x-file-rev";
+
+/**
+ * Thrown by File.put when the file was changed elsewhere since we read it.
+ */
+export class ConflictError extends Error {
+  constructor(path: string) {
+    super(`${path} was changed elsewhere`);
+  }
+}
+
 // TODO: sort this mess, its' half JSON half not.
 export class File<Shape> {
   db: FileDb;
@@ -79,6 +90,12 @@ export class File<Shape> {
   parse: (raw: string) => Shape;
   default: () => Shape;
   serialise: (raw: Shape) => string;
+  /**
+   * Dropbox revision we last read or wrote, "new" if the file didn't exist, or null if
+   * the server doesn't report revisions (e.g. dev server), in which case puts overwrite.
+   */
+  rev: string | null = null;
+  _pendingPut: Promise<unknown> = Promise.resolve();
   constructor(db: FileDb, opts: FileOptions<Shape>) {
     this.db = db;
     this.path = opts.path;
@@ -87,13 +104,61 @@ export class File<Shape> {
     this.default = opts.default;
   }
   async get(): Promise<Shape> {
-    // Need to carry raw response to point of usage.
     const raw = await getRawDbx(this.path);
-    return raw.ok ? raw.json() : this.default();
+    if (raw.status === 404) {
+      this.rev = "new";
+      return this.default();
+    }
+    if (!raw.ok) {
+      // Don't fall back to the default here, as saving it would wipe the real file.
+      throw new Error(`Failed to load ${this.path}: ${raw.status}`);
+    }
+    this.rev = raw.headers.get(REV_HEADER);
+    return raw.json();
   }
-  async put(value: Shape) {
-    return putJsonDbx(this.path, value);
-    // return this.db.put(this.path, value);
+  /**
+   * Returns true if the file has been changed elsewhere since we last read or wrote it.
+   */
+  async isStale(): Promise<boolean> {
+    if (this.rev === null) return false;
+    const raw = await getRawDbx(this.path);
+    if (raw.status === 404) return this.rev !== "new";
+    if (!raw.ok) return false;
+    const rev = raw.headers.get(REV_HEADER);
+    return rev !== null && rev !== this.rev;
+  }
+  /**
+   * Saves the value, rejecting with ConflictError if the file was changed elsewhere.
+   * Puts are queued so a put never uses the revision a previous put is about to replace.
+   */
+  put(value: Shape) {
+    const result = this._pendingPut.then(() => this._put(value));
+    this._pendingPut = result.catch(() => {});
+    return result;
+  }
+  async _put(value: Shape) {
+    const headers: Record<string, string> = {
+      "x-file-upload-path": this.path,
+      "Content-Type": "application/octet-stream",
+    };
+    if (this.rev) headers[REV_HEADER] = this.rev;
+    const res = await fetch("/api/dbx/upload", {
+      method: "POST",
+      credentials: "include",
+      headers,
+      body: new Blob([JSON.stringify(value, null, 2)], { type: "text/plain" }),
+    });
+    if (res.status === 401) {
+      window.location.href = `/login?returnTo=${encodeURIComponent(
+        window.location.pathname + window.location.search + window.location.hash
+      )}`;
+      throw new Error("Logged out");
+    }
+    if (res.status === 409) throw new ConflictError(this.path);
+    if (!res.ok) throw new Error(`Failed to save ${this.path}: ${res.status}`);
+    const rev = res.headers.get(REV_HEADER);
+    if (rev) this.rev = rev;
+    return res;
   }
 }
 

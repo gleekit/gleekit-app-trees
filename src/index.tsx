@@ -1,6 +1,6 @@
 import { Router, mount, route } from "wallace";
 import { db } from "./db";
-import { Hub } from "./hub";
+import { Hub, Mode } from "./hub";
 import { Home } from "./views/home";
 
 db.get().then((data) => {
@@ -12,4 +12,18 @@ db.get().then((data) => {
   mount("app", Router, {
     routes: [route("", Home, () => hub)],
   });
+
+  /*
+  A backgrounded PWA resumes without reloading, so its data may be days old.
+  Reload if it changed elsewhere, unless an action is in progress (its save will
+  then fail with a conflict and reload instead).
+  */
+  document.addEventListener("visibilitychange", async () => {
+    if (document.visibilityState !== "visible") return;
+    if (hub.mode === Mode.Normal && (await db.isStale())) {
+      window.location.reload();
+    }
+  });
+}).catch((error) => {
+  alert(`Could not load your data: ${error.message}`);
 });

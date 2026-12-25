@@ -13,10 +13,12 @@ export function sortByName<input extends { name: string }>(
 }
 
 export function moveItem(item: any, srcArray: any[], destArray: any[]) {
-  srcArray.splice(srcArray.indexOf(item), 1);
+  removeItem(item, srcArray);
   destArray.push(item);
 }
 
 export function removeItem(item: any, array: any[]) {
-  array.splice(array.indexOf(item), 1);
+  // splice(-1, 1) would remove the last item instead.
+  const index = array.indexOf(item);
+  if (index !== -1) array.splice(index, 1);
 }
